@@ -473,7 +473,14 @@ function renderYears(years) {
   const nav = $('#years');
   nav.innerHTML = '';
   const showYears = years.length && state.view === 'folders'; // the calendar pages by month instead
-  nav.hidden = !showYears;
+  const waiting = state.list.filter(waitingOnMe).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+  nav.hidden = !showYears && !waiting.length;
+  if (waiting.length) { // vibes my person is waiting for me to add to
+    const w = el('button', 'chip wait mono', `Waiting on you ${waiting.length}`);
+    w.type = 'button';
+    w.onclick = () => answerVibe(waiting[0].id);
+    nav.append(w);
+  }
   if (showYears) ['all', ...years].forEach(y => {
     const b = el('button', 'chip mono', y === 'all' ? 'All' : y);
     b.type = 'button';
@@ -615,20 +622,36 @@ function photosHTML(v) {
   return framesHTML(layoutOf(dims), photoURLs(v));
 }
 
+/** "waiting on <them>" for my asks, or their note when it's me they're waiting for. */
+function askTagHTML(v) {
+  if (waitingOnThem(v)) return `<div class="ask-tag">waiting on ${esc(partnerName())}</div>`;
+  if (waitingOnMe(v)) return `<div class="ask-tag">${esc(partnerName())} asks you to add${v.askNote ? `: ${esc(v.askNote)}` : ''}</div>`;
+  return '';
+}
+
+/** What the other person added, kept apart from the caption. */
+function replyHTML(v) {
+  if (!v.reply || !v.reply.length) return '';
+  const who = v.replyBy && v.replyBy === me() ? 'you add' : `${esc(partnerName())} adds`;
+  return `<div class="reply"><div class="reply-by mono">${who}</div><div class="write cap-lines">${captionHTML({ id: v.id + 'r', caption: v.reply })}</div></div>`;
+}
+
 function cardHTML(v, i) {
   const tilt = (i % 2 ? 1 : -1) * (1.2 + (i % 3) * 0.5);
   const caption = captionHTML(v);
   return `<article class="card" data-id="${v.id}" style="--r:${tilt}"><div class="card-in">
-    <div class="cap"><div class="cap-top mono"><span>${fmtDate(v.date)}</span>${v.author && Cloud.user && v.author !== Cloud.user.id ? `<span>by ${esc(partnerName())}</span>` : ''}</div>${v.title ? `<h3 class="title">${esc(v.title)}</h3>` : ''}</div>
+    <div class="cap"><div class="cap-top mono"><span>${fmtDate(v.date)}</span>${v.author && Cloud.user && v.author !== Cloud.user.id ? `<span>by ${esc(partnerName())}</span>` : ''}</div>${v.title ? `<h3 class="title">${esc(v.title)}</h3>` : ''}${askTagHTML(v)}</div>
     ${photosHTML(v)}
     ${caption ? `<div class="write cap-lines">${caption}</div>` : ''}
-    <div class="acts mono">${v.photos.length < MAX_PHOTOS ? '<button type="button" data-act="photos">+ photos</button>' : ''}<button type="button" data-act="share">share</button><button type="button" data-act="edit">edit</button><button type="button" data-act="del">delete</button></div>
+    ${replyHTML(v)}
+    <div class="acts mono">${waitingOnMe(v) ? '<button type="button" data-act="answer">add yours</button>' : ''}${v.photos.length < (v.askBy ? ASK_MAX : MAX_PHOTOS) ? '<button type="button" data-act="photos">+ photos</button>' : ''}<button type="button" data-act="share">share</button><button type="button" data-act="edit">edit</button><button type="button" data-act="del">delete</button></div>
   </div></article>`;
 }
 
 /** The links at the bottom of a card (+ photos / share / edit / delete), from a folder or from the calendar. */
 function runCardAct(act, id) {
   if (act === 'edit') editVibe(id);
+  else if (act === 'answer') answerVibe(id);
   else if (act === 'photos') { editVibe(id); $('#fileInput').click(); }
   else if (act === 'share') openStory(id);
   else deleteVibe(id);
@@ -870,7 +893,18 @@ function closeDay() {
 
 /* ============================== panel =============================== */
 let draft = null;
-const newDraft = () => ({ id: null, photos: [], caption: [], title: '', date: todayISO(), dateTouched: false, dirty: false });
+const newDraft = () => ({ id: null, photos: [], caption: [], title: '', date: todayISO(), dateTouched: false, dirty: false,
+  askBy: null, askNote: '', reply: [], replyBy: null, answering: false });
+
+/* --- asking your person to add to a vibe ---
+   askBy = who asked (the other person is the one being waited on). While a vibe is waiting it holds up to
+   ASK_MAX photos so you can each bring some; the other person's words go in `reply`, apart from the caption. */
+const ASK_MAX = 8;
+const me = () => (Cloud.user && Cloud.user.id) || null;
+const canAsk = () => !!(Cloud.ready() && Cloud.pair.partnerEmail);
+const waitingOnMe = v => !!v.askBy && v.askBy !== me();   // my person asked me to add
+const waitingOnThem = v => !!v.askBy && v.askBy === me();
+const photoCap = d => (d.askBy || d.answering || d.photos.length > MAX_PHOTOS ? ASK_MAX : MAX_PHOTOS);
 const panelOpen = () => $('#panel').classList.contains('on') || $('#settings').classList.contains('on');
 
 function setSheet(panel, on) {
@@ -890,13 +924,29 @@ function openPanel(d, title) {
   $('#dateInput').value = d.date;
   $('#titleInput').value = d.title;
   $('#mapsHint').textContent = state.mapsKey ? '' : 'Tip: add a Google Maps key in settings to search real places. Typed names still link to Maps.';
-  writeEditor(d.caption);
+  writeEditor(d.answering ? d.reply : d.caption);
+  renderAskUI(d);
   closeComposer();
   renderThumbs();
   renderSuggest();
   renderFoot();
   setSheet($('#panel'), true);
   $('#panel .panel-scroll').scrollTop = 0;
+}
+
+/** The "ask them to add" switch for your own vibes, or the banner + trimmed form when you're the one being asked. */
+function renderAskUI(d) {
+  const banner = $('#askBanner');
+  banner.hidden = !d.answering;
+  if (d.answering) banner.innerHTML = `<b>${esc(partnerName())}</b> asked you to add to this${d.askNote ? `: “${esc(d.askNote)}”` : '.'}`;
+  $('#fieldDay').hidden = $('#fieldTitle').hidden = d.answering;
+  $('#capLabel').textContent = d.answering ? '03 · Your words' : '03 · Caption';
+  // offered when paired, unless the vibe is waiting on me (then it isn't mine to re-ask)
+  $('#fieldAsk').hidden = d.answering || !canAsk() || (!!d.askBy && d.askBy !== me());
+  $('#askOn').checked = !!d.askBy;
+  $('#askOnText').textContent = `Ask ${partnerName()} to add to this`;
+  $('#askNote').hidden = !d.askBy;
+  $('#askNote').value = d.askNote || '';
 }
 
 function renderFoot() {
@@ -973,6 +1023,11 @@ async function persist(d) {
     dims: d.photos.map(p => [p.w, p.h]),
     gps: d.gps || null,
     unfiled: false, // the Unfiled feature is gone; kept as a column so cloud rows stay compatible
+    // waiting on my person? Answering clears the ask and records who wrote the reply
+    askBy: d.answering ? null : (d.askBy || null),
+    askNote: d.answering ? '' : (d.askNote || ''),
+    reply: d.reply || [],
+    replyBy: d.answering ? me() : (d.replyBy || null),
     // cloud bookkeeping: where each photo lives online (null = not uploaded yet) and whether this needs pushing
     paths: d.photos.map(p => p.path || null),
     cloudPaths: existing ? existing.cloudPaths || [] : [],
@@ -992,7 +1047,15 @@ async function fileCurrent() {
   if (!draft.photos.length) return toast('Add at least one photo');
   const btn = $('#saveBtn');
   btn.disabled = true;
-  draft.caption = readEditor();
+  if (draft.answering) draft.reply = readEditor();           // their words stay apart from the caption
+  else {
+    draft.caption = readEditor();
+    if (!$('#fieldAsk').hidden) {                            // my own vibe: is it waiting on my person?
+      draft.askBy = $('#askOn').checked ? me() : null;
+      draft.askNote = draft.askBy ? $('#askNote').value.trim() : '';
+    }
+  }
+  const answered = draft.answering;
   try {
     const rec = await persist(draft);
     releaseDraft(draft);
@@ -1000,7 +1063,7 @@ async function fileCurrent() {
     if (queue) { queue.last = rec.id; return nextDraft(); }
     closePanel(true);
     render();
-    toast('Filed');
+    toast(answered ? `Added — ${partnerName()} will see it` : 'Filed');
     focusVibe(rec.id);
   } catch (e) {
     console.warn(e);
@@ -1117,7 +1180,8 @@ function renderThumbs() {
     $('.rm', t).onclick = () => { URL.revokeObjectURL(p.url); draft.photos.splice(i, 1); draft.dirty = true; renderThumbs(); };
     wrap.append(t);
   });
-  if (draft.photos.length < MAX_PHOTOS) {
+  const cap = photoCap(draft);
+  if (draft.photos.length < cap) {
     const add = el('button', 'thumb add', '+');
     add.type = 'button';
     add.setAttribute('aria-label', 'Add photos');
@@ -1127,17 +1191,18 @@ function renderThumbs() {
   // tell the user how the card will arrange these
   const n = draft.photos.length;
   $('#layoutHint').textContent = n
-    ? `${n} of ${MAX_PHOTOS} · ${layoutOf(draft.photos.map(p => [p.w, p.h])).label}`
-    : `Up to ${MAX_PHOTOS} photos. They arrange themselves.`;
+    ? `${n} of ${cap} · ${layoutOf(draft.photos.map(p => [p.w, p.h])).label}`
+    : `Up to ${cap} photos. They arrange themselves.`;
 }
 
 /** "+" tile or "+ photos": more photos for the vibe that's open (4 max). */
 function addFilesToDraft(files) {
   const imgs = pickImages(files);
   if (!imgs.length) return;
-  const room = MAX_PHOTOS - draft.photos.length;
+  const cap = photoCap(draft);
+  const room = cap - draft.photos.length;
   if (imgs.length > room) {
-    toast(room ? `Only room for ${room} more — ${MAX_PHOTOS} max per vibe` : `${MAX_PHOTOS} photos max per vibe`);
+    toast(room ? `Only room for ${room} more — ${cap} max per vibe` : `${cap} photos max per vibe`);
   }
   imgs.slice(0, Math.max(room, 0)).forEach(f => {
     const p = makePhoto(f);
@@ -1403,6 +1468,7 @@ function draftFromVibe(v) {
     id: v.id, date: v.date, title: v.title || '', dateTouched: true, gps: v.gps || null,
     photos: v.photos.map((b, i) => ({ blob: b, w: v.dims[i][0], h: v.dims[i][1], url: URL.createObjectURL(b), path: (v.paths && v.paths[i]) || null })),
     caption: v.caption,
+    askBy: v.askBy || null, askNote: v.askNote || '', reply: v.reply || [], replyBy: v.replyBy || null,
   });
   return d;
 }
@@ -1412,6 +1478,16 @@ function editVibe(id) {
   if (!v) return;
   queue = null;
   openPanel(draftFromVibe(v), 'Edit vibe');
+}
+
+/** Open a vibe my person is waiting on me to add to. */
+function answerVibe(id) {
+  const v = state.list.find(x => x.id === id);
+  if (!v) return;
+  queue = null;
+  const d = draftFromVibe(v);
+  d.answering = true;
+  openPanel(d, 'Add to this vibe');
 }
 
 async function deleteVibe(id) {
@@ -1736,6 +1812,7 @@ async function pushRecord(rec) {
     const { error } = await sb.from('vibes').upsert({
       id: rec.id, space_id: space.id, date: rec.date, title: rec.title || '', caption: rec.caption,
       gps: rec.gps || null, unfiled: !!rec.unfiled, author: rec.author || (Cloud.user && Cloud.user.id) || null,
+      ask_by: rec.askBy || null, ask_note: rec.askNote || '', reply: rec.reply || [], reply_by: rec.replyBy || null, // needs supabase-ask.sql
       photos: rec.paths.map((p, i) => ({ path: p, w: rec.dims[i][0], h: rec.dims[i][1] })),
       created_at: new Date(rec.createdAt).toISOString(), updated_at: new Date(rec.updatedAt).toISOString(),
     });
@@ -1773,6 +1850,7 @@ async function pullRow(row, local) {
   const rec = {
     id: row.id, createdAt: Date.parse(row.created_at), date: row.date, title: row.title || '',
     caption: row.caption || [], gps: row.gps || null, unfiled: !!row.unfiled, author: row.author || null,
+    askBy: row.ask_by || null, askNote: row.ask_note || '', reply: row.reply || [], replyBy: row.reply_by || null,
     photos, dims: row.photos.map(p => [p.w, p.h]),
     paths: row.photos.map(p => p.path), cloudPaths: row.photos.map(p => p.path),
     updatedAt: Date.parse(row.updated_at), dirty: false,
@@ -1780,6 +1858,9 @@ async function pullRow(row, local) {
   await DB.put(rec);
   dropURLs(rec.id);
   state.list = state.list.filter(v => v.id !== rec.id).concat(rec);
+  // tell me when my person answers an ask, or asks me something
+  if (local && waitingOnThem(local) && !rec.askBy) toast(`${partnerName()} added to a vibe`);
+  else if (waitingOnMe(rec) && !(local && local.askBy === rec.askBy)) toast(`${partnerName()} asked you to add to a vibe`);
 }
 
 let syncing = false, syncAgain = false;
@@ -2332,6 +2413,13 @@ function bind() {
   $('#panelClose').onclick = () => closePanel();
   $('#scrim').onclick = () => { closeSettings(); closePanel(); };
   $('#saveBtn').onclick = () => fileCurrent();
+  $('#askOn').onchange = e => {                            // ticking "ask them" raises the photo limit and opens the note
+    draft.askBy = e.target.checked ? me() : null;
+    draft.dirty = true;
+    $('#askNote').hidden = !draft.askBy;
+    renderThumbs();
+  };
+  $('#askNote').oninput = () => { if (draft) draft.dirty = true; };
   $('#dropBtn').onclick = dropCurrent;
   $('#dateInput').oninput = e => { draft.date = e.target.value; draft.dateTouched = true; draft.dirty = true; };
   $('#titleInput').oninput = e => { draft.title = e.target.value; draft.dirty = true; };

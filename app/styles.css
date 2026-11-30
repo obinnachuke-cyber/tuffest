@@ -422,3 +422,12 @@ html[data-theme="pink"] { --loc-color: #b0104a; --loc-bg: transparent; --loc-pad
 .logo-img { display: block; width: auto; image-rendering: pixelated; }
 .foot-logo { height: 26px; }
 .auth-logo { height: 38px; margin-bottom: 26px; align-self: center; } /* flex column: don't stretch it full width */
+
+/* ---- asking your person to add to a vibe ---- */
+.ask-banner { margin: 0 0 14px; padding: 10px 12px; border: 1px dashed var(--ink); font: 400 15px/1.4 var(--serif); }
+.ask-on { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+#askNote { margin-top: 8px; width: 100%; }
+.ask-tag { margin-top: 3px; font: 700 8px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--blue); }
+.reply { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.reply-by { margin-bottom: 2px; font-size: 8px; letter-spacing: .08em; text-transform: uppercase; color: #5a5a5a; }
+.chip.wait { border-style: dashed; }

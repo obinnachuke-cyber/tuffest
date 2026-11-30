@@ -73,19 +73,22 @@
     </div>
 
     <div class="panel-scroll">
+      <!-- shown when your person has asked you to add to one of their vibes -->
+      <p class="ask-banner" id="askBanner" hidden></p>
+
       <section class="field">
         <span class="mono lbl">01 · Photos</span>
         <div class="thumbs" id="thumbs"></div>
         <p class="hint mono" id="layoutHint"></p>
       </section>
 
-      <section class="field">
+      <section class="field" id="fieldDay">
         <label class="mono lbl" for="dateInput">02 · Day</label>
         <input type="date" id="dateInput">
       </section>
 
       <section class="field">
-        <span class="mono lbl">03 · Caption</span>
+        <span class="mono lbl" id="capLabel">03 · Caption</span>
         <!-- Free writing. Locations sit inside the text as links, anywhere you put the cursor. -->
         <div class="editor is-empty" id="editor" contenteditable="true" role="textbox" aria-multiline="true"
              data-ph="Write your caption… add a location wherever it belongs"></div>
@@ -117,9 +120,15 @@
         <p class="hint mono" id="mapsHint"></p>
       </section>
 
-      <section class="field">
+      <section class="field" id="fieldTitle">
         <label class="mono lbl" for="titleInput">04 · Anything else <span class="opt">(optional)</span></label>
         <input type="text" id="titleInput" maxlength="80" placeholder="a name for this one, if it has one" autocomplete="off">
+      </section>
+
+      <!-- only once you're paired: leave this vibe open for your person to add their photos and words -->
+      <section class="field" id="fieldAsk" hidden>
+        <label class="ask-on mono"><input type="checkbox" id="askOn"> <span id="askOnText">Ask them to add to this</span></label>
+        <input type="text" id="askNote" maxlength="120" placeholder="a note for them, e.g. add your pics from the beach" autocomplete="off" hidden>
       </section>
     </div>
 
