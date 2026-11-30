@@ -341,8 +341,10 @@ const Maps = {
     }
     return res.suggestions.slice(0, 5).map(s => s.placePrediction).filter(Boolean);
   },
-  fail(e) {   // search is optional, but say once why it's silent
+  lastError: null,
+  fail(e) {   // search is optional, but say why it's silent
     console.warn(e);
+    this.lastError = (e && (e.message || e.code)) ? String(e.message || e.code).slice(0, 200) : 'the search was refused';
     if (!this.warned) { this.warned = true; toast('Place search isn’t working. Check the Maps key and that Places API (New) is on', 5000); }
     return [];
   },
@@ -1513,6 +1515,14 @@ function syncComposer() {
   $('#locHint').hidden = !!state.mapsKey || !!loc.placeId;
 }
 
+/** A line under the search box saying why nothing came up (or nothing, when results are showing). */
+function searchNote(msg) {
+  const h = $('#locHint');
+  if (h.dataset.orig === undefined) h.dataset.orig = h.textContent;
+  if (msg) { h.textContent = msg; h.hidden = false; }
+  else { h.textContent = h.dataset.orig; h.hidden = !!state.mapsKey || !!loc.placeId; }
+}
+
 function hideSugg() { const s = $('#locSugg'); s.hidden = true; s.innerHTML = ''; }
 
 function openComposer(chip) {
@@ -1596,8 +1606,11 @@ function bindComposer() {
     if (!state.mapsKey || q.length < 2) return hideSugg();
     suggTimer = setTimeout(async () => {
       try {
+        Maps.lastError = null;
         const preds = await Maps.suggest(q);
-        if (find.value.trim() !== q || !preds.length) return hideSugg();
+        if (find.value.trim() !== q) return;
+        searchNote(preds.length ? '' : Maps.lastError ? `Google said: ${Maps.lastError}` : 'No matches. You can still add it by the name you typed.');
+        if (!preds.length) return hideSugg();
         const list = $('#locSugg');
         list.innerHTML = '';
         preds.forEach(p => {
