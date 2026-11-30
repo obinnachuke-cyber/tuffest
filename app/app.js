@@ -1576,6 +1576,7 @@ function openMeters(id) {
   // asking: only when paired, and not when they're the one asking me
   $('#meterAskField').hidden = !canAsk() || meterAskedOfMe(v);
   $('#meterAskLbl').textContent = `Ask ${partnerName()} for theirs`;
+  $('#meterText').hidden = $('#meterAskField').hidden;
   const a = meterAskedByMe(v) ? v.meterAsk : null;
   $('#meterAskFried').checked = a ? !!a.fried : false;
   $('#meterAskLit').checked = a ? !!a.lit : false;
@@ -1588,9 +1589,10 @@ function closeMeters() {
   meterCtx = null;
 }
 
-async function saveMeters() {
+/** Write my scores and the ask to the vibe and push it. Returns the vibe, or null if it couldn't be saved. */
+async function commitMeters() {
   const v = meterCtx && state.list.find(x => x.id === meterCtx.id);
-  if (!v) return closeMeters();
+  if (!v) return null;
   v.meters = { ...(v.meters || {}), [mineKey()]: { ...meterCtx.mine } };
   if (!$('#meterAskField').hidden) {
     const fried = $('#meterAskFried').checked, lit = $('#meterAskLit').checked;
@@ -1599,10 +1601,46 @@ async function saveMeters() {
   settleMeterAsk(v);
   v.updatedAt = Date.now();
   v.dirty = true;
-  try { await DB.put(v); } catch (e) { console.warn(e); return toast('Couldn’t save — storage is full or blocked'); }
+  try { await DB.put(v); } catch (e) { console.warn(e); toast('Couldn’t save — storage is full or blocked'); return null; }
   pushSoon(v);
+  return v;
+}
+
+async function saveMeters() {
+  if (!(await commitMeters())) return meterCtx ? undefined : closeMeters();
   closeMeters();
   render();
+}
+
+/* --- text her the question: a link that opens the app on that vibe's fried / lit sheet --- */
+const meterLink = id => `${location.origin}${location.pathname}?meter=${encodeURIComponent(id)}`;
+
+async function textMeterAsk() {
+  const fried = $('#meterAskFried').checked, lit = $('#meterAskLit').checked;
+  if (!fried && !lit) return toast('Tick fried, lit or both first');
+  const id = meterCtx && meterCtx.id;
+  const v = await commitMeters();                          // the ask has to be online before she opens the link
+  if (!v) return;
+  const what = fried && lit ? '🌿 how fried and 🥂 how lit' : fried ? '🌿 how fried' : '🥂 how lit';
+  const text = `${what} were you on ${fmtDate(v.date)}? Tap to answer:`;
+  const url = meterLink(id);
+  closeMeters();
+  render();
+  try {
+    if (navigator.share) { await navigator.share({ text, url }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }     // closed the share sheet: the ask is still saved
+  try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Copied. Paste it into a message'); }
+  catch (e) { window.prompt('Copy this message:', `${text} ${url}`); }
+}
+
+/** She opened the link: once her vibes are in, jump straight to that vibe's sheet. */
+let pendingMeter = null;
+function openPendingMeter() {
+  if (!pendingMeter || !Cloud.ready() || !state.list.some(v => v.id === pendingMeter)) return;
+  const id = pendingMeter;
+  pendingMeter = null;
+  try { localStorage.removeItem('tuffest.meterlink'); } catch (e) { /* storage blocked */ }
+  openMeters(id);
 }
 
 /** Open a vibe my person is waiting on me to add to. */
@@ -2035,6 +2073,7 @@ async function syncAll() {
     Cloud.setKnown(new Set([...rows.map(r => r.id), ...state.list.filter(v => !v.dirty).map(v => v.id)]));
     if (changed) render();
     setSync('synced');
+    openPendingMeter();                                                            // she followed a "how fried / lit" text
     refreshPair(); // every sync is also a chance to notice that your person has joined
   } catch (e) {
     console.warn(e);
@@ -2543,6 +2582,7 @@ function bind() {
   $('#scrim').onclick = () => { closeSettings(); closeMeters(); closePanel(); };
   $('#meterClose').onclick = closeMeters;
   $('#meterSave').onclick = saveMeters;
+  $('#meterText').onclick = textMeterAsk;
   $('#saveBtn').onclick = () => fileCurrent();
   $('#askOn').onchange = e => {                            // ticking "ask them" raises the photo limit and opens the note
     draft.askBy = e.target.checked ? me() : null;
@@ -2632,6 +2672,14 @@ async function boot() {
     history.replaceState(null, '', location.pathname);              // keep the address bar tidy
     authMode = 'up';
   }
+
+  // a text-message question looks like  .../app/?meter=VIBEID : remember it, open that vibe's sheet once she's in and synced
+  const metered = (new URLSearchParams(location.search).get('meter') || '').trim();
+  if (metered) {
+    pendingMeter = metered;
+    try { localStorage.setItem('tuffest.meterlink', metered); } catch (e) { /* storage blocked */ }
+    history.replaceState(null, '', location.pathname);
+  } else { try { pendingMeter = localStorage.getItem('tuffest.meterlink') || null; } catch (e) { /* storage blocked */ } } // survives sign-in
 
   // a shared-vibe link looks like  .../app/?v=TOKEN : anyone can open it, no account needed
   const sharedToken = (new URLSearchParams(location.search).get('v') || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 40);
