@@ -322,16 +322,35 @@ const Maps = {
     });
     return this.lib;
   },
+  last: null,       // the last place picked: nearby places are suggested first
+  warned: false,
+  /** Where to favour results: this vibe's photo location, else the last place picked. */
+  biasPoint() { const g = draft && draft.gps; return g ? { lat: g.lat, lng: g.lng } : this.last; },
   async suggest(input) {
-    const lib = await this.load();
+    const lib = await this.load().catch(e => { this.fail(e); return null; });
+    if (!lib) return [];
     this.token = this.token || new lib.AutocompleteSessionToken();
-    const { suggestions } = await lib.AutocompleteSuggestion.fetchAutocompleteSuggestions({ input, sessionToken: this.token });
-    return suggestions.slice(0, 5).map(s => s.placePrediction).filter(Boolean);
+    const req = { input, sessionToken: this.token };
+    const b = this.biasPoint();
+    let res;
+    try {
+      res = await lib.AutocompleteSuggestion.fetchAutocompleteSuggestions(b ? { ...req, locationBias: { center: b, radius: 50000 } } : req);
+    } catch (e) {
+      if (!b) return this.fail(e);
+      try { res = await lib.AutocompleteSuggestion.fetchAutocompleteSuggestions(req); } catch (e2) { return this.fail(e2); }
+    }
+    return res.suggestions.slice(0, 5).map(s => s.placePrediction).filter(Boolean);
+  },
+  fail(e) {   // search is optional, but say once why it's silent
+    console.warn(e);
+    if (!this.warned) { this.warned = true; toast('Place search isn’t working. Check the Maps key and that Places API (New) is on', 5000); }
+    return [];
   },
   async details(prediction) {
     const place = prediction.toPlace();
     await place.fetchFields({ fields: ['displayName', 'location', 'id', 'formattedAddress'] });
     this.token = null; // a pick ends the billing session
+    this.last = { lat: place.location.lat(), lng: place.location.lng() };
     return { name: place.displayName, address: place.formattedAddress || '', lat: place.location.lat(), lng: place.location.lng(), placeId: place.id };
   },
 };
@@ -1294,6 +1313,7 @@ function chipEl(loc) {
     placeName: loc.placeName || '', address: loc.address || '', q: loc.q || '',
   });
   c.textContent = locLabel(loc);
+  if (loc.placeId || loc.lat != null) c.classList.add('pinned');
   return c;
 }
 
@@ -1330,9 +1350,13 @@ function syncEmpty() {
 
 function bindEditor() {
   const ed = editor();
-  ed.addEventListener('input', e => { syncEmpty(); if (draft) draft.dirty = true; if (!e.isComposing) atToLocation(); });
+  ed.addEventListener('input', e => { syncEmpty(); if (draft) draft.dirty = true; if (!e.isComposing && !atToLocation()) updateAtSuggest(); });
   ed.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); if (!atToLocation(true)) document.execCommand('insertLineBreak'); }
+    if (atOpen()) {                                          // place suggestions are showing
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveAtHi(e.key === 'ArrowDown' ? 1 : -1); return; }
+      if (e.key === 'Escape') { e.stopPropagation(); hideAtSugg(); return; }
+    }
+    if (e.key === 'Enter') { e.preventDefault(); if (!atToLocation(true, atOpen() ? atPreds[atHi] : null)) document.execCommand('insertLineBreak'); }
   });
   ed.addEventListener('paste', e => { // plain text only
     e.preventDefault();
@@ -1351,7 +1375,7 @@ function bindEditor() {
 /** Typing @ starts a location: "@the park" then Enter (or a comma, full stop, ! or ?) turns it into a chip.
     The @ has to start the text or follow a space, so email addresses are left alone.
     Tap the chip afterwards to pick the exact place on Google Maps. */
-function atToLocation(onEnter) {
+function atToLocation(onEnter, pick) {
   const sel = getSelection();
   if (!sel.rangeCount || !sel.isCollapsed || !draft) return false;
   const node = sel.anchorNode, at = sel.anchorOffset;
@@ -1369,8 +1393,71 @@ function atToLocation(onEnter) {
   range.setEnd(node, upto.length);                         // punctuation (if any) stays after the chip
   range.deleteContents();
   savedRange = range.cloneRange();
-  placeChip({ name, lat: null, lng: null, placeId: null, placeName: '', address: '', q: name });
+  const top = pick || (atQuery === name && atPreds[0]) || null;
+  hideAtSugg();
+  const chip = placeChip({ name, lat: null, lng: null, placeId: null, placeName: '', address: '', q: name });
+  if (state.mapsKey) pinChip(chip, name, top);
   return true;
+}
+
+/** The name stays as typed; the matching Google place (address, coordinates, id) is attached behind it. */
+async function pinChip(chip, name, pred) {
+  try {
+    const p = pred || (await Maps.suggest(name))[0];
+    if (!p) return;                                          // no match: it stays a plain typed name
+    const d = await Maps.details(p);
+    if (!chip.isConnected) return;                           // deleted while it was looking
+    const data = JSON.parse(chip.dataset.loc);
+    Object.assign(data, { lat: d.lat, lng: d.lng, placeId: d.placeId, placeName: d.name, address: d.address, q: d.name });
+    chip.dataset.loc = JSON.stringify(data);
+    chip.classList.add('pinned');
+    chip.title = [d.name, d.address].filter(Boolean).join(' · ');
+    if (draft) draft.dirty = true;
+  } catch (e) { console.warn(e); }
+}
+
+/* --- place suggestions that appear under the caption while you type @name --- */
+let atPreds = [], atQuery = '', atHi = 0, atTimer = 0;
+const atOpen = () => !$('#atSugg').hidden && atPreds.length > 0;
+
+function pendingAt() {
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return null;
+  const node = sel.anchorNode;
+  if (!node || node.nodeType !== 3 || !editor().contains(node)) return null;
+  const m = node.nodeValue.slice(0, sel.anchorOffset).match(/(^|\s)@([^@\n]+)$/);
+  return m ? m[2].trim() : null;
+}
+
+function hideAtSugg() {
+  clearTimeout(atTimer);
+  const ul = $('#atSugg');
+  ul.hidden = true; ul.innerHTML = '';
+  atPreds = []; atQuery = ''; atHi = 0;
+}
+
+function paintAtHi() { $('#atSugg').querySelectorAll('li').forEach((li, i) => li.classList.toggle('hi', i === atHi)); }
+function moveAtHi(d) { atHi = (atHi + d + atPreds.length) % atPreds.length; paintAtHi(); }
+
+function updateAtSuggest() {
+  const name = pendingAt();
+  if (!name || !state.mapsKey || name.length < 2) return hideAtSugg();
+  clearTimeout(atTimer);
+  atTimer = setTimeout(async () => {
+    const preds = await Maps.suggest(name);
+    if (pendingAt() !== name) return;                        // typed on, or moved away
+    if (!preds.length) return hideAtSugg();
+    atPreds = preds; atQuery = name; atHi = 0;
+    const ul = $('#atSugg');
+    ul.innerHTML = '';
+    preds.forEach(p => {
+      const li = el('li', '', `${esc(p.mainText ? p.mainText.text : p.text.text)}${p.secondaryText ? `<span>${esc(p.secondaryText.text)}</span>` : ''}`);
+      li.onpointerdown = e => { e.preventDefault(); atToLocation(true, p); };   // keeps the typing focus, picks this one
+      ul.append(li);
+    });
+    ul.hidden = false;
+    paintAtHi();
+  }, 250);
 }
 
 /** Insert (or swap) a location chip at the remembered caret, with a space either side. */

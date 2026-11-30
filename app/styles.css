@@ -252,7 +252,7 @@ html[data-theme="pink"] { --loc-color: #b0104a; --loc-bg: transparent; --loc-pad
   display: inline; cursor: pointer; padding: 1px 5px; border-radius: 3px; white-space: normal;
   background: rgba(37, 71, 208, .12); color: #1a3aa8; text-decoration: underline; text-underline-offset: 3px;
 }
-.editor .loc::before { content: '◎ '; font-size: .7em; text-decoration: none; display: inline-block; }
+.editor .loc::before { content: '○ '; font-size: .7em; text-decoration: none; display: inline-block; }
 
 .loc-btn {
   margin-top: 12px; background: transparent; border: 1px solid rgba(255, 255, 255, .7); border-radius: 99px;
@@ -444,3 +444,7 @@ html[data-theme="pink"] { --loc-color: #b0104a; --loc-bg: transparent; --loc-pad
 .meters { margin-top: 8px; font: 400 13px/1.5 var(--mono); }
 .meters .who { font: 700 8px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: #5a5a5a; margin-right: 4px; }
 .meters .m { margin-right: 10px; white-space: nowrap; }
+
+/* a place matched to Google Maps shows a filled marker; a typed-only name shows an empty one */
+.editor .loc.pinned::before { content: '◎ '; }
+#atSugg li.hi { background: rgba(37, 71, 208, .14); }

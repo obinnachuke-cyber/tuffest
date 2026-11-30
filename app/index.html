@@ -90,10 +90,13 @@
       <section class="field">
         <span class="mono lbl" id="capLabel">03 · Caption</span>
         <!-- Free writing. Locations sit inside the text as links, anywhere you put the cursor. -->
+        <div class="name-wrap">
         <div class="editor is-empty" id="editor" contenteditable="true" role="textbox" aria-multiline="true"
              data-ph="Write your caption… type @ then a place and press Enter to make it a location"></div>
+        <ul class="sugg" id="atSugg" hidden></ul>
+        </div>
         <button class="loc-btn mono" id="addLoc" type="button">◎ add location</button>
-        <p class="hint mono">Or just type @ before a place, then press Enter: @the park</p>
+        <p class="hint mono">Or just type @ before a place, then press Enter: @the park. Matching Google places pop up as you type; tap one, or Enter takes the top one.</p>
 
         <div class="composer" id="composer" hidden>
           <label class="mono small" for="locName">Name in the caption</label>
