@@ -5,5 +5,5 @@
 window.TUFFEST_CONFIG = {
   supabaseUrl: 'https://gdtbicmbuvjijeamyiwu.supabase.co',      // Supabase dashboard -> Project Settings -> API -> Project URL   (https://xxxx.supabase.co)
   supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdkdGJpY21idXZqaWplYW15aXd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUxMDM4NTYsImV4cCI6MjExMDY3OTg1Nn0.U-xgZ0ZzM-B1FAPe18X0GV44y36Tswfw2Q_FkUQyLMQ',  // same page -> Project API keys -> "anon" "public"
-  mapsKey: '',          // optional: Google Maps key (restrict it to your site address)
+  mapsKey: 'AIzaSyADItbMIeW-NN3Hk3fadGuPNBGsPNMlCJA',       // optional: Google Maps key (restrict it to your site address)
 };
