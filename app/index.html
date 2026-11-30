@@ -91,8 +91,9 @@
         <span class="mono lbl" id="capLabel">03 · Caption</span>
         <!-- Free writing. Locations sit inside the text as links, anywhere you put the cursor. -->
         <div class="editor is-empty" id="editor" contenteditable="true" role="textbox" aria-multiline="true"
-             data-ph="Write your caption… add a location wherever it belongs"></div>
+             data-ph="Write your caption… type @ then a place and press Enter to make it a location"></div>
         <button class="loc-btn mono" id="addLoc" type="button">◎ add location</button>
+        <p class="hint mono">Or just type @ before a place, then press Enter: @the park</p>
 
         <div class="composer" id="composer" hidden>
           <label class="mono small" for="locName">Name in the caption</label>
@@ -166,12 +167,12 @@
         <span class="mono lbl" id="meterAskLbl"></span>
         <label class="ask-on mono"><input type="checkbox" id="meterAskFried"> <span>🌿 how fried</span></label>
         <label class="ask-on mono"><input type="checkbox" id="meterAskLit"> <span>🥂 how lit</span></label>
+        <button class="pill mono invite" id="meterText" type="button">Text them this question</button>
+        <p class="hint mono">Saves your score, then opens your messages with a link that takes them straight to the question.</p>
       </section>
     </div>
     <div class="panel-foot">
-      <button class="save mono" id="meterSave" type="button">Save</button>
-      <div class="foot-row"><button class="mini" id="meterText" type="button">save + text them this question</button></div>
-    </div>
+      <button class="save mono" id="meterSave" type="button">Save</button>    </div>
   </aside>
 
   <!-- Settings -->

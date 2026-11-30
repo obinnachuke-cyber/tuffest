@@ -1330,9 +1330,9 @@ function syncEmpty() {
 
 function bindEditor() {
   const ed = editor();
-  ed.addEventListener('input', () => { syncEmpty(); if (draft) draft.dirty = true; });
+  ed.addEventListener('input', e => { syncEmpty(); if (draft) draft.dirty = true; if (!e.isComposing) atToLocation(); });
   ed.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); }
+    if (e.key === 'Enter') { e.preventDefault(); if (!atToLocation(true)) document.execCommand('insertLineBreak'); }
   });
   ed.addEventListener('paste', e => { // plain text only
     e.preventDefault();
@@ -1346,6 +1346,31 @@ function bindEditor() {
     const sel = getSelection();
     if (sel.rangeCount && ed.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
   });
+}
+
+/** Typing @ starts a location: "@the park" then Enter (or a comma, full stop, ! or ?) turns it into a chip.
+    The @ has to start the text or follow a space, so email addresses are left alone.
+    Tap the chip afterwards to pick the exact place on Google Maps. */
+function atToLocation(onEnter) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !draft) return false;
+  const node = sel.anchorNode, at = sel.anchorOffset;
+  if (!node || node.nodeType !== 3 || !editor().contains(node)) return false;
+  const before = node.nodeValue.slice(0, at);
+  // Enter finishes it; so does punctuation typed straight after the name
+  const upto = onEnter ? before : (/[.,!?;:)]$/.test(before) ? before.slice(0, -1) : null);
+  if (upto == null) return false;
+  const m = upto.match(/(^|\s)@([^@\n]+)$/);
+  const name = m && m[2].trim();
+  if (!name) return false;
+  const start = upto.length - m[0].length + m[1].length;   // where the "@" sits
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, upto.length);                         // punctuation (if any) stays after the chip
+  range.deleteContents();
+  savedRange = range.cloneRange();
+  placeChip({ name, lat: null, lng: null, placeId: null, placeName: '', address: '', q: name });
+  return true;
 }
 
 /** Insert (or swap) a location chip at the remembered caret, with a space either side. */
@@ -1576,7 +1601,7 @@ function openMeters(id) {
   // asking: only when paired, and not when they're the one asking me
   $('#meterAskField').hidden = !canAsk() || meterAskedOfMe(v);
   $('#meterAskLbl').textContent = `Ask ${partnerName()} for theirs`;
-  $('#meterText').hidden = $('#meterAskField').hidden;
+  $('#meterText').textContent = `Text ${partnerName()} this question`;
   const a = meterAskedByMe(v) ? v.meterAsk : null;
   $('#meterAskFried').checked = a ? !!a.fried : false;
   $('#meterAskLit').checked = a ? !!a.lit : false;
