@@ -436,8 +436,7 @@ const state = {
   calMonth: null,    // month shown in the calendar view, 'YYYY-MM'
 };
 
-const filed = () => state.list.filter(v => !v.unfiled);      // vibes shown in folders
-const unfiled = () => state.list.filter(v => v.unfiled).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+const filed = () => state.list; // every vibe shows in folders (old "unfiled" ones included)
 
 function photoURLs(v) {
   if (!state.urls.has(v.id)) state.urls.set(v.id, v.photos.map(b => URL.createObjectURL(b)));
@@ -473,15 +472,8 @@ function render() {
 function renderYears(years) {
   const nav = $('#years');
   nav.innerHTML = '';
-  const pending = unfiled().length;
   const showYears = years.length && state.view === 'folders'; // the calendar pages by month instead
-  nav.hidden = !showYears && !pending;
-  if (pending) { // photos waiting for words
-    const u = el('button', 'chip unf mono', `Unfiled ${pending}`);
-    u.type = 'button';
-    u.onclick = openUnfiled;
-    nav.append(u);
-  }
+  nav.hidden = !showYears;
   if (showYears) ['all', ...years].forEach(y => {
     const b = el('button', 'chip mono', y === 'all' ? 'All' : y);
     b.type = 'button';
@@ -888,9 +880,9 @@ function setSheet(panel, on) {
   document.body.classList.toggle('locked', on);
 }
 
-/* queue = the vibes being worked through one after another (a mass upload, or the Unfiled tray).
+/* queue = the vibes being worked through one after another (a mass upload).
    A single add or an edit has no queue. */
-let queue = null; // { drafts: [...], i, mode: 'new' | 'unfiled', last: id of the latest filed vibe }
+let queue = null; // { drafts: [...], i, last: id of the latest filed vibe }
 
 function openPanel(d, title) {
   draft = d;
@@ -912,7 +904,6 @@ function renderFoot() {
   const more = queue && queue.i < n - 1;
   $('#saveBtn').textContent = !queue ? 'Save' : more ? 'File it · next' : 'File it';
   $('#footRow').hidden = !queue;
-  $('#laterBtn').textContent = queue && queue.mode === 'unfiled' ? 'skip for now' : 'caption later';
 }
 
 /** Throw away a draft's temporary preview URLs. */
@@ -928,30 +919,20 @@ function closePanel(force) {
   setSheet($('#panel'), false);
 }
 
-/** Closing mid-way through a mass upload keeps everything: what's left goes to Unfiled. */
+/** Closing mid-way through a mass upload throws away the vibes not yet filed (after asking). */
 function abandonQueue() {
-  const q = queue;
-  if (q.mode === 'new' && q.drafts.length === 1) {                 // a single add: ordinary discard check
-    if (draft.dirty && !confirm('Discard this vibe?')) return;
-    return closePanel(true);
-  }
-  if (q.mode === 'unfiled') return closePanel(true);               // already stored as Unfiled
-  draft.caption = readEditor();
-  const rest = q.drafts.slice(q.i);
+  const left = queue.drafts.length - queue.i;
+  const msg = left > 1 ? `Discard the ${left} vibes not filed yet?` : 'Discard this vibe?';
+  if ((left > 1 || draft.dirty) && !confirm(msg)) return;
+  queue.drafts.slice(queue.i + 1).forEach(releaseDraft);           // the open draft is released by closePanel
   closePanel(true);
-  toast(`${rest.length} saved to Unfiled`);
-  (async () => {
-    for (const d of rest) { await persist(d, true); releaseDraft(d); }
-    render();
-  })();
 }
 
 /* --- working through a queue of drafts --- */
 function showDraft() {
   const d = queue.drafts[queue.i];
   const n = queue.drafts.length;
-  const label = queue.mode === 'unfiled' ? 'Unfiled' : 'New vibe';
-  openPanel(d, n > 1 ? `${label} · ${queue.i + 1} of ${n}` : label);
+  openPanel(d, n > 1 ? `New vibe · ${queue.i + 1} of ${n}` : 'New vibe');
   queue.drafts.slice(queue.i, queue.i + 3).forEach(x => x.photos.forEach(ensureReady)); // compress ahead while they type
 }
 
@@ -967,7 +948,7 @@ function nextDraft() {
 /** Open the month a vibe lives in and land on its card. */
 function focusVibe(id) {
   const v = state.list.find(x => x.id === id);
-  if (!v || v.unfiled) return;
+  if (!v) return;
   state.focusId = id;
   state.calMonth = v.date.slice(0, 7);
   state.open = v.date.slice(0, 7);
@@ -979,7 +960,7 @@ function focusVibe(id) {
 }
 
 /** Turn a drafted vibe into a stored one. Waits for photo compression if it isn't done yet. */
-async function persist(d, isUnfiled) {
+async function persist(d) {
   await Promise.all(d.photos.map(ensureReady));
   const existing = state.list.find(v => v.id === d.id);
   const rec = {
@@ -991,7 +972,7 @@ async function persist(d, isUnfiled) {
     photos: d.photos.map(p => p.blob),
     dims: d.photos.map(p => [p.w, p.h]),
     gps: d.gps || null,
-    unfiled: !!isUnfiled,
+    unfiled: false, // the Unfiled feature is gone; kept as a column so cloud rows stay compatible
     // cloud bookkeeping: where each photo lives online (null = not uploaded yet) and whether this needs pushing
     paths: d.photos.map(p => p.path || null),
     cloudPaths: existing ? existing.cloudPaths || [] : [],
@@ -1006,17 +987,17 @@ async function persist(d, isUnfiled) {
   return rec;
 }
 
-/** "File it" (or "caption later" when later = true). */
-async function fileCurrent(later) {
+/** "File it". */
+async function fileCurrent() {
   if (!draft.photos.length) return toast('Add at least one photo');
   const btn = $('#saveBtn');
   btn.disabled = true;
   draft.caption = readEditor();
   try {
-    const rec = await persist(draft, later === true);
+    const rec = await persist(draft);
     releaseDraft(draft);
     btn.disabled = false;
-    if (queue) { if (!later) queue.last = rec.id; return nextDraft(); }
+    if (queue) { queue.last = rec.id; return nextDraft(); }
     closePanel(true);
     render();
     toast('Filed');
@@ -1069,15 +1050,13 @@ function renderSuggest() {
     b.onclick = () => { const chip = placeChip({ name: '', lat: g.lat, lng: g.lng, placeId: null }); renderSuggest(); openComposer(chip); };
     box.append(b);
   }
-  if (queue.mode === 'new') {
-    state.list.filter(v => !v.unfiled && v.date === draft.date && v.photos.length + draft.photos.length <= MAX_PHOTOS).slice(0, 2).forEach(v => {
-      const name = v.title || v.caption.map(s => (s.t === 'loc' ? locLabel(s) : s.v)).join('').trim().slice(0, 24) || fmtDate(v.date);
-      const b = el('button', 'sug', `+ add to “${esc(name)}” (${v.photos.length} photo${v.photos.length > 1 ? 's' : ''})`);
-      b.type = 'button';
-      b.onclick = () => mergeInto(v);
-      box.append(b);
-    });
-  }
+  state.list.filter(v => v.date === draft.date && v.photos.length + draft.photos.length <= MAX_PHOTOS).slice(0, 2).forEach(v => {
+    const name = v.title || v.caption.map(s => (s.t === 'loc' ? locLabel(s) : s.v)).join('').trim().slice(0, 24) || fmtDate(v.date);
+    const b = el('button', 'sug', `+ add to “${esc(name)}” (${v.photos.length} photo${v.photos.length > 1 ? 's' : ''})`);
+    b.type = 'button';
+    b.onclick = () => mergeInto(v);
+    box.append(b);
+  });
 }
 
 /* --- camera-roll upload: sort by capture time, split into vibes of at most 4 --- */
@@ -1124,15 +1103,7 @@ async function startUpload(files) {
     if (pin) d.gps = { lat: pin.lat, lng: pin.lng };
     return d;
   });
-  queue = { drafts, i: 0, mode: 'new', last: null };
-  showDraft();
-}
-
-/** The Unfiled tray: vibes saved without words, worked through oldest first. */
-function openUnfiled() {
-  const list = unfiled();
-  if (!list.length) return;
-  queue = { drafts: list.map(draftFromVibe), i: 0, mode: 'unfiled', last: null };
+  queue = { drafts, i: 0, last: null };
   showDraft();
 }
 
@@ -1425,7 +1396,7 @@ function bindComposer() {
 }
 
 /* ============================== save / edit / delete ================ */
-/** A stored vibe as an editable draft (for Edit and for the Unfiled tray). */
+/** A stored vibe as an editable draft (for Edit). */
 function draftFromVibe(v) {
   const d = newDraft();
   Object.assign(d, {
@@ -2360,8 +2331,7 @@ function bind() {
   };
   $('#panelClose').onclick = () => closePanel();
   $('#scrim').onclick = () => { closeSettings(); closePanel(); };
-  $('#saveBtn').onclick = () => fileCurrent(false);
-  $('#laterBtn').onclick = () => fileCurrent(true);
+  $('#saveBtn').onclick = () => fileCurrent();
   $('#dropBtn').onclick = dropCurrent;
   $('#dateInput').oninput = e => { draft.date = e.target.value; draft.dateTouched = true; draft.dirty = true; };
   $('#titleInput').oninput = e => { draft.title = e.target.value; draft.dirty = true; };
