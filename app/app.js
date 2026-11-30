@@ -473,12 +473,12 @@ function renderYears(years) {
   const nav = $('#years');
   nav.innerHTML = '';
   const showYears = years.length && state.view === 'folders'; // the calendar pages by month instead
-  const waiting = state.list.filter(waitingOnMe).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+  const waiting = state.list.filter(needsMe).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
   nav.hidden = !showYears && !waiting.length;
   if (waiting.length) { // vibes my person is waiting for me to add to
     const w = el('button', 'chip wait mono', `Waiting on you ${waiting.length}`);
     w.type = 'button';
-    w.onclick = () => answerVibe(waiting[0].id);
+    w.onclick = () => (waitingOnMe(waiting[0]) ? answerVibe(waiting[0].id) : openMeters(waiting[0].id));
     nav.append(w);
   }
   if (showYears) ['all', ...years].forEach(y => {
@@ -624,9 +624,12 @@ function photosHTML(v) {
 
 /** "waiting on <them>" for my asks, or their note when it's me they're waiting for. */
 function askTagHTML(v) {
-  if (waitingOnThem(v)) return `<div class="ask-tag">waiting on ${esc(partnerName())}</div>`;
-  if (waitingOnMe(v)) return `<div class="ask-tag">${esc(partnerName())} asks you to add${v.askNote ? `: ${esc(v.askNote)}` : ''}</div>`;
-  return '';
+  const tags = [];
+  if (waitingOnThem(v)) tags.push(`waiting on ${esc(partnerName())}`);
+  if (waitingOnMe(v)) tags.push(`${esc(partnerName())} asks you to add${v.askNote ? `: ${esc(v.askNote)}` : ''}`);
+  if (meterAskedOfMe(v)) tags.push(`${esc(partnerName())} asks how ${METERS.filter(([k]) => v.meterAsk[k]).map(([k, e]) => `${e} ${k}`).join(' + ')} you were`);
+  if (meterAskedByMe(v)) tags.push(`waiting on ${esc(partnerName())}’s ${METERS.filter(([k]) => v.meterAsk[k]).map(([, e]) => e).join('')}`);
+  return tags.map(t => `<div class="ask-tag">${t}</div>`).join('');
 }
 
 /** What the other person added, kept apart from the caption. */
@@ -644,7 +647,8 @@ function cardHTML(v, i) {
     ${photosHTML(v)}
     ${caption ? `<div class="write cap-lines">${caption}</div>` : ''}
     ${replyHTML(v)}
-    <div class="acts mono">${waitingOnMe(v) ? '<button type="button" data-act="answer">add yours</button>' : ''}${v.photos.length < (v.askBy ? ASK_MAX : MAX_PHOTOS) ? '<button type="button" data-act="photos">+ photos</button>' : ''}<button type="button" data-act="share">share</button><button type="button" data-act="edit">edit</button><button type="button" data-act="del">delete</button></div>
+    ${scoresHTML(v)}
+    <div class="acts mono"><button type="button" data-act="meters">${METERS.map(m => m[1]).join('')} ${meterAskedOfMe(v) ? 'answer' : 'fried·lit'}</button>${waitingOnMe(v) ? '<button type="button" data-act="answer">add yours</button>' : ''}${v.photos.length < (v.askBy ? ASK_MAX : MAX_PHOTOS) ? '<button type="button" data-act="photos">+ photos</button>' : ''}<button type="button" data-act="share">share</button><button type="button" data-act="edit">edit</button><button type="button" data-act="del">delete</button></div>
   </div></article>`;
 }
 
@@ -652,6 +656,7 @@ function cardHTML(v, i) {
 function runCardAct(act, id) {
   if (act === 'edit') editVibe(id);
   else if (act === 'answer') answerVibe(id);
+  else if (act === 'meters') openMeters(id);
   else if (act === 'photos') { editVibe(id); $('#fileInput').click(); }
   else if (act === 'share') openStory(id);
   else deleteVibe(id);
@@ -778,7 +783,7 @@ function initDeck(root, g) {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeViews(); closeDay(); closeStory(); closeSettings(); closePanel(); return; }
+  if (e.key === 'Escape') { closeViews(); closeDay(); closeStory(); closeSettings(); closeMeters(); closePanel(); return; }
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || panelOpen() || e.target.closest('input, textarea, [contenteditable]')) return;
   const dir = e.key === 'ArrowRight' ? 1 : -1;
   if (!$('#day').hidden) { const b = $('#dayBody'); return b._go && b._go(dir); } // flipping through a day
@@ -894,7 +899,7 @@ function closeDay() {
 /* ============================== panel =============================== */
 let draft = null;
 const newDraft = () => ({ id: null, photos: [], caption: [], title: '', date: todayISO(), dateTouched: false, dirty: false,
-  askBy: null, askNote: '', reply: [], replyBy: null, answering: false });
+  askBy: null, askNote: '', reply: [], replyBy: null, answering: false, meters: {}, meterAsk: null });
 
 /* --- asking your person to add to a vibe ---
    askBy = who asked (the other person is the one being waited on). While a vibe is waiting it holds up to
@@ -905,7 +910,52 @@ const canAsk = () => !!(Cloud.ready() && Cloud.pair.partnerEmail);
 const waitingOnMe = v => !!v.askBy && v.askBy !== me();   // my person asked me to add
 const waitingOnThem = v => !!v.askBy && v.askBy === me();
 const photoCap = d => (d.askBy || d.answering || d.photos.length > MAX_PHOTOS ? ASK_MAX : MAX_PHOTOS);
-const panelOpen = () => $('#panel').classList.contains('on') || $('#settings').classList.contains('on');
+const panelOpen = () => $('#panel').classList.contains('on') || $('#settings').classList.contains('on') || $('#meterPanel').classList.contains('on');
+
+/* --- fried 🌿 / lit 🥂 meters ---
+   v.meters = { <user id>: { fried: 0-10, lit: 0-10 } }, one entry per person, each optional.
+   v.meterAsk = { by, fried, lit } while one person is waiting for the other's score. */
+const METERS = [['fried', '🌿'], ['lit', '🥂']];
+const mineKey = () => me() || 'local';
+const myScores = v => (v.meters && v.meters[mineKey()]) || {};
+const theirScores = v => (Object.entries(v.meters || {}).find(([k]) => k !== mineKey() && k !== 'local') || [, {}])[1];
+const meterAskedOfMe = v => !!(v.meterAsk && v.meterAsk.by !== mineKey());
+const meterAskedByMe = v => !!(v.meterAsk && v.meterAsk.by === mineKey());
+const needsMe = v => waitingOnMe(v) || meterAskedOfMe(v);
+
+/** Once I've given a score they asked for, stop waiting on it; drop the ask when nothing is left. */
+function settleMeterAsk(rec) {
+  const a = rec.meterAsk;
+  if (!a || a.by === mineKey()) return;
+  const mine = myScores(rec);
+  const left = { by: a.by, fried: !!a.fried && mine.fried == null, lit: !!a.lit && mine.lit == null };
+  rec.meterAsk = left.fried || left.lit ? left : null;
+}
+
+/** One row of ten emojis: tap the nth to say n, tap it again to clear. */
+function buildMeter(kind, emoji, value, onChange, readOnly) {
+  const row = el('div', 'meter' + (readOnly ? ' ro' : ''));
+  let val = value == null ? null : value;
+  const paint = () => {
+    row.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('on', val != null && i < val));
+    $('.mval', row).textContent = val == null ? '–' : `${val}/10`;
+  };
+  row.innerHTML = `<span class="mlbl">${kind}</span><span class="dots">${Array.from({ length: 10 }, (_, i) =>
+    `<button type="button" class="dot" aria-label="${kind} ${i + 1} of 10">${emoji}</button>`).join('')}</span><span class="mval"></span>`;
+  row.querySelectorAll('.dot').forEach((d, i) => { d.onclick = () => { val = val === i + 1 ? null : i + 1; paint(); onChange(val); }; });
+  paint();
+  return row;
+}
+
+/** Scores line on a card: mine, then theirs. */
+function scoresHTML(v) {
+  const part = (s, who) => {
+    const bits = METERS.filter(([k]) => s[k] != null).map(([k, e]) => `<span class="m">${e} ${s[k]}</span>`);
+    return bits.length ? `<div><span class="who">${who}</span>${bits.join('')}</div>` : '';
+  };
+  const html = part(myScores(v), 'you') + part(theirScores(v), esc(partnerName()));
+  return html ? `<div class="meters">${html}</div>` : '';
+}
 
 function setSheet(panel, on) {
   panel.classList.toggle('on', on);
@@ -926,12 +976,26 @@ function openPanel(d, title) {
   $('#mapsHint').textContent = state.mapsKey ? '' : 'Tip: add a Google Maps key in settings to search real places. Typed names still link to Maps.';
   writeEditor(d.answering ? d.reply : d.caption);
   renderAskUI(d);
+  renderMeterRows(d);
   closeComposer();
   renderThumbs();
   renderSuggest();
   renderFoot();
   setSheet($('#panel'), true);
   $('#panel .panel-scroll').scrollTop = 0;
+}
+
+/** My own fried / lit scores inside the vibe panel. */
+function renderMeterRows(d) {
+  const host = $('#meterHost');
+  host.innerHTML = '';
+  const mine = (d.meters && d.meters[mineKey()]) || {};
+  METERS.forEach(([kind, emoji]) => host.append(buildMeter(kind, emoji, mine[kind], val => {
+    const cur = { ...((d.meters && d.meters[mineKey()]) || {}) };
+    if (val == null) delete cur[kind]; else cur[kind] = val;
+    d.meters = { ...(d.meters || {}), [mineKey()]: cur };
+    d.dirty = true;
+  })));
 }
 
 /** The "ask them to add" switch for your own vibes, or the banner + trimmed form when you're the one being asked. */
@@ -1028,6 +1092,8 @@ async function persist(d) {
     askNote: d.answering ? '' : (d.askNote || ''),
     reply: d.reply || [],
     replyBy: d.answering ? me() : (d.replyBy || null),
+    meters: d.meters || {},
+    meterAsk: d.meterAsk || null,
     // cloud bookkeeping: where each photo lives online (null = not uploaded yet) and whether this needs pushing
     paths: d.photos.map(p => p.path || null),
     cloudPaths: existing ? existing.cloudPaths || [] : [],
@@ -1035,6 +1101,7 @@ async function persist(d) {
     updatedAt: Date.now(),
     dirty: true,
   };
+  settleMeterAsk(rec);
   await DB.put(rec);
   dropURLs(rec.id);
   state.list = state.list.filter(v => v.id !== rec.id).concat(rec);
@@ -1469,6 +1536,7 @@ function draftFromVibe(v) {
     photos: v.photos.map((b, i) => ({ blob: b, w: v.dims[i][0], h: v.dims[i][1], url: URL.createObjectURL(b), path: (v.paths && v.paths[i]) || null })),
     caption: v.caption,
     askBy: v.askBy || null, askNote: v.askNote || '', reply: v.reply || [], replyBy: v.replyBy || null,
+    meters: JSON.parse(JSON.stringify(v.meters || {})), meterAsk: v.meterAsk || null,
   });
   return d;
 }
@@ -1478,6 +1546,63 @@ function editVibe(id) {
   if (!v) return;
   queue = null;
   openPanel(draftFromVibe(v), 'Edit vibe');
+}
+
+/* --- the fried / lit sheet: rate any vibe (old ones too), or ask your person to --- */
+let meterCtx = null; // { id, mine: { fried, lit } }
+
+function openMeters(id) {
+  const v = state.list.find(x => x.id === id);
+  if (!v) return;
+  meterCtx = { id, mine: { ...myScores(v) } };
+  $('#meterTitle').textContent = `Fried · lit · ${fmtDate(v.date)}`;
+  const banner = $('#meterBanner');
+  banner.hidden = !meterAskedOfMe(v);
+  if (!banner.hidden) {
+    const what = METERS.filter(([k]) => v.meterAsk[k]).map(([k, e]) => `${e} how ${k}`).join(' and ');
+    banner.innerHTML = `<b>${esc(partnerName())}</b> asked ${what} you were.`;
+  }
+  const mine = $('#meterMine');
+  mine.innerHTML = '';
+  METERS.forEach(([kind, emoji]) => mine.append(buildMeter(kind, emoji, meterCtx.mine[kind], val => {
+    if (val == null) delete meterCtx.mine[kind]; else meterCtx.mine[kind] = val;
+  })));
+  const theirs = theirScores(v), theirKinds = METERS.filter(([k]) => theirs[k] != null);
+  $('#meterTheirsField').hidden = !theirKinds.length;
+  $('#meterTheirsLbl').textContent = `${partnerName()}’s`;
+  const host = $('#meterTheirs');
+  host.innerHTML = '';
+  theirKinds.forEach(([kind, emoji]) => host.append(buildMeter(kind, emoji, theirs[kind], () => {}, true)));
+  // asking: only when paired, and not when they're the one asking me
+  $('#meterAskField').hidden = !canAsk() || meterAskedOfMe(v);
+  $('#meterAskLbl').textContent = `Ask ${partnerName()} for theirs`;
+  const a = meterAskedByMe(v) ? v.meterAsk : null;
+  $('#meterAskFried').checked = a ? !!a.fried : false;
+  $('#meterAskLit').checked = a ? !!a.lit : false;
+  setSheet($('#meterPanel'), true);
+}
+
+function closeMeters() {
+  if (!$('#meterPanel').classList.contains('on')) return;
+  setSheet($('#meterPanel'), false);
+  meterCtx = null;
+}
+
+async function saveMeters() {
+  const v = meterCtx && state.list.find(x => x.id === meterCtx.id);
+  if (!v) return closeMeters();
+  v.meters = { ...(v.meters || {}), [mineKey()]: { ...meterCtx.mine } };
+  if (!$('#meterAskField').hidden) {
+    const fried = $('#meterAskFried').checked, lit = $('#meterAskLit').checked;
+    v.meterAsk = fried || lit ? { by: mineKey(), fried, lit } : null;
+  }
+  settleMeterAsk(v);
+  v.updatedAt = Date.now();
+  v.dirty = true;
+  try { await DB.put(v); } catch (e) { console.warn(e); return toast('Couldn’t save — storage is full or blocked'); }
+  pushSoon(v);
+  closeMeters();
+  render();
 }
 
 /** Open a vibe my person is waiting on me to add to. */
@@ -1813,6 +1938,7 @@ async function pushRecord(rec) {
       id: rec.id, space_id: space.id, date: rec.date, title: rec.title || '', caption: rec.caption,
       gps: rec.gps || null, unfiled: !!rec.unfiled, author: rec.author || (Cloud.user && Cloud.user.id) || null,
       ask_by: rec.askBy || null, ask_note: rec.askNote || '', reply: rec.reply || [], reply_by: rec.replyBy || null, // needs supabase-ask.sql
+      meters: rec.meters || {}, meter_ask: rec.meterAsk || null,                                                    // needs supabase-meters.sql
       photos: rec.paths.map((p, i) => ({ path: p, w: rec.dims[i][0], h: rec.dims[i][1] })),
       created_at: new Date(rec.createdAt).toISOString(), updated_at: new Date(rec.updatedAt).toISOString(),
     });
@@ -1851,6 +1977,7 @@ async function pullRow(row, local) {
     id: row.id, createdAt: Date.parse(row.created_at), date: row.date, title: row.title || '',
     caption: row.caption || [], gps: row.gps || null, unfiled: !!row.unfiled, author: row.author || null,
     askBy: row.ask_by || null, askNote: row.ask_note || '', reply: row.reply || [], replyBy: row.reply_by || null,
+    meters: row.meters || {}, meterAsk: row.meter_ask || null,
     photos, dims: row.photos.map(p => [p.w, p.h]),
     paths: row.photos.map(p => p.path), cloudPaths: row.photos.map(p => p.path),
     updatedAt: Date.parse(row.updated_at), dirty: false,
@@ -1861,6 +1988,8 @@ async function pullRow(row, local) {
   // tell me when my person answers an ask, or asks me something
   if (local && waitingOnThem(local) && !rec.askBy) toast(`${partnerName()} added to a vibe`);
   else if (waitingOnMe(rec) && !(local && local.askBy === rec.askBy)) toast(`${partnerName()} asked you to add to a vibe`);
+  else if (local && meterAskedByMe(local) && !rec.meterAsk) toast(`${partnerName()} gave their score`);
+  else if (meterAskedOfMe(rec) && !(local && local.meterAsk)) toast(`${partnerName()} asked how fried / lit you were`);
 }
 
 let syncing = false, syncAgain = false;
@@ -2411,7 +2540,9 @@ function bind() {
     if (draft && $('#panel').classList.contains('on')) addFilesToDraft(files); else startUpload(files);
   };
   $('#panelClose').onclick = () => closePanel();
-  $('#scrim').onclick = () => { closeSettings(); closePanel(); };
+  $('#scrim').onclick = () => { closeSettings(); closeMeters(); closePanel(); };
+  $('#meterClose').onclick = closeMeters;
+  $('#meterSave').onclick = saveMeters;
   $('#saveBtn').onclick = () => fileCurrent();
   $('#askOn').onchange = e => {                            // ticking "ask them" raises the photo limit and opens the note
     draft.askBy = e.target.checked ? me() : null;

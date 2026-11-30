@@ -431,3 +431,16 @@ html[data-theme="pink"] { --loc-color: #b0104a; --loc-bg: transparent; --loc-pad
 .reply { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .reply-by { margin-bottom: 2px; font-size: 8px; letter-spacing: .08em; text-transform: uppercase; color: #5a5a5a; }
 .chip.wait { border-style: dashed; }
+
+/* ---- fried 🌿 / lit 🥂 meters ---- */
+.meter { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.meter .mlbl { width: 42px; font: 700 9px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.meter .dots { display: flex; flex: 1; justify-content: space-between; max-width: 340px; }
+.meter .dot { background: none; border: 0; padding: 4px 1px; font-size: 20px; line-height: 1; opacity: .2; filter: grayscale(1); transition: opacity .15s, transform .15s; }
+.meter .dot.on { opacity: 1; filter: none; }
+.meter .dot:active { transform: scale(1.25); }
+.meter .mval { width: 34px; text-align: right; font: 700 10px/1 var(--mono); }
+.meter.ro .dot { pointer-events: none; font-size: 15px; }
+.meters { margin-top: 8px; font: 400 13px/1.5 var(--mono); }
+.meters .who { font: 700 8px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: #5a5a5a; margin-right: 4px; }
+.meters .m { margin-right: 10px; white-space: nowrap; }
